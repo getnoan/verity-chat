@@ -114,4 +114,4 @@ shows its grounding to the visitor, files real support cases into your workspace
 leaves a memo on the contact after every conversation — with the spend capped by a number
 you chose.
 
-Exported from getnoan/agents @ cb1a967.
+Exported from getnoan/agents @ e8d5b6c1.
