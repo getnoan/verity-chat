@@ -45,7 +45,7 @@ import { agentName, agentIdentityId } from "../agents/required-env.mjs";
 const SITE_NAME = (process.env.SITE_NAME || "").trim() || "the site";
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
-const MODEL = process.env.SITE_CHAT_MODEL || "claude-haiku-4-5-20251001";
+const MODEL = process.env.SITE_CHAT_MODEL || "claude-haiku-5-5";
 const MAX_TURNS = parseInt(process.env.SITE_CHAT_MAX_TURNS || "40", 10);
 const MAX_HISTORY = parseInt(process.env.SITE_CHAT_MAX_HISTORY || "30", 10);
 const DAILY_BUDGET_USD = parseFloat(process.env.SITE_DAILY_BUDGET_USD || "20");
@@ -215,7 +215,8 @@ async function handleChat(req, res) {
     setUsageContext({ agent: "site-chat", action: audience });
     const out = await callClaudeStream({
       model: MODEL,
-      max_tokens: 1024,
+      // Thinking counts against this limit.
+      max_tokens: 4096,
       system: system.map(b => ({
         type: "text",
         text: b.text,
@@ -292,9 +293,7 @@ async function applySupportLine(rawText, ctx) {
 async function createRoutedTask({ title, details, contactId, source, tags, assignVerity, assignees = [], externalId }) {
   // NOAN rejects `details` over 2048 chars outright rather than truncating.
   const full = `${details}\n\nContact ID: ${contactId}\nSource: ${source}`.slice(0, 2048);
-  // externalId makes a duplicate identifiable after the fact. It is NOT a pre-check: there
-  // is no externalId filter on /tasks (an unrecognised query param is ignored, not
-  // rejected), so checking would mean sweeping the whole board on a user-facing path. The
+  // externalId makes a duplicate identifiable after the fact. It is NOT a pre-check. The
   // in-process guard above stops duplicates; this makes any that slip through findable.
   const created = await noanPost("/tasks", {
     title, details: full, status: "backlog",
