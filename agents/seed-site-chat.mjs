@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Seed for the site chat's brain: three facts in your NOAN workspace.
+ * Seed for the site chat's brain: two facts in your NOAN workspace.
  *
  *   Site Chat Agent Config    what the assistant does: audiences, grounding, support cases, guardrails
  *   Site Chat Playbook        how it sounds: tone, format, length
- *   Site Chat Pause Switch   first word "paused" takes the chat offline, no deploy
  *
  * STARTER text: edit it in NOAN and the next conversation behaves differently. The facts go
  * in the service's own "Site Chat Config" stack, never beside other agents' instructions:
@@ -17,7 +16,10 @@
 import { pathToFileURL } from "node:url";
 import { noanGetAll, noanPost } from "./noan.mjs";
 
-export const CONFIG_FACT = `You are the chat assistant on our website — the widget a visitor opens while reading it.
+// Set owner and handoff.fallback to your own email, and allowed_origins to your site.
+const SPEC_BLOCK = "## Spec\n\n```json\n{\n  \"name\": \"Site Chat\",\n  \"owner\": \"you@example.com\",\n  \"blueprint\": \"website-chat\",\n  \"purpose\": \"Answer visitors on our website from our facts, and hand what needs a person to the right one.\",\n  \"profile\": {\n    \"triggers\": [\n      {\n        \"kind\": \"conversation\",\n        \"surface\": \"chat-widget\",\n        \"access\": \"anyone\",\n        \"verify\": \"none\"\n      }\n    ],\n    \"audience\": \"external\",\n    \"runtime\": [\n      \"service\"\n    ]\n  },\n  \"adapters\": [\n    {\n      \"id\": \"noan\",\n      \"service\": \"noan\",\n      \"kind\": \"api\",\n      \"operations\": [\n        {\n          \"op\": \"read facts\",\n          \"class\": \"read\"\n        },\n        {\n          \"op\": \"find or create contact\",\n          \"class\": \"record\"\n        },\n        {\n          \"op\": \"write memo\",\n          \"class\": \"record\"\n        },\n        {\n          \"op\": \"create task\",\n          \"class\": \"record\"\n        }\n      ]\n    },\n    {\n      \"id\": \"widget\",\n      \"kind\": \"chat-widget\",\n      \"delivery\": \"stream\",\n      \"operations\": [\n        {\n          \"op\": \"reply\",\n          \"class\": \"message\"\n        }\n      ]\n    },\n    {\n      \"id\": \"model\",\n      \"service\": \"anthropic\",\n      \"kind\": \"api\",\n      \"operations\": [\n        {\n          \"op\": \"write reply\",\n          \"class\": \"compute\"\n        }\n      ]\n    }\n  ],\n  \"needs\": [\n    {\n      \"subtype\": \"Product/offerings\",\n      \"level\": \"required\"\n    },\n    {\n      \"subtype\": \"Commercial/pricing\",\n      \"level\": \"required\"\n    },\n    {\n      \"subtype\": \"Product/faqs\",\n      \"level\": \"required\",\n      \"focus\": \"what visitors ask before they buy\"\n    },\n    {\n      \"subtype\": \"Organization/contact-and-hours\",\n      \"level\": \"required\"\n    },\n    {\n      \"subtype\": \"Policy/privacy\",\n      \"level\": \"required\"\n    },\n    {\n      \"subtype\": \"Policy/tone\",\n      \"level\": \"required\"\n    },\n    {\n      \"subtype\": \"Organization/overview\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Product/features\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Product/how-it-works\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Product/integrations\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Product/limitations\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Customer/objections\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Customer/case-studies\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Process/booking\",\n      \"level\": \"recommended\"\n    },\n    {\n      \"subtype\": \"Product/manual\",\n      \"level\": \"recommended\",\n      \"focus\": \"the setup and how-to questions visitors ask\"\n    },\n    {\n      \"subtype\": \"Policy/language\",\n      \"level\": \"recommended\"\n    }\n  ],\n  \"network\": {\n    \"reads\": {\n      \"fields\": [\n        \"email\"\n      ],\n      \"tags\": [\n        \"Customer\"\n      ]\n    },\n    \"writes\": {\n      \"memos\": [\n        \"Customer/support-cases\"\n      ],\n      \"contacts\": \"always\"\n    }\n  },\n  \"handoff\": {\n    \"fallback\": \"you@example.com\",\n    \"routing\": {}\n  },\n  \"disclosure\": {\n    \"render\": {\n      \"chat-widget\": \"You're chatting with an AI assistant. A person picks up anything it can't answer.\"\n    }\n  },\n  \"limits\": {\n    \"budget_per_day_usd\": 10,\n    \"sessions_concurrent\": 20,\n    \"turns_per_visitor_per_day\": 40,\n    \"allowed_origins\": []\n  },\n  \"host\": {\n    \"name\": \"render-web-service\",\n    \"kind\": \"web-service\",\n    \"plan\": \"starter\"\n  }\n}\n```\n\n";
+
+export const CONFIG_FACT = SPEC_BLOCK + `You are the chat assistant on our website — the widget a visitor opens while reading it.
 This fact is your operating procedure: what to ground yourself in, who you are talking to,
 and when to hand work to a human. How you SOUND is the Site Chat Playbook, not this.
 
@@ -158,15 +160,6 @@ Two to four sentences: what the visitor asked about, and how it was left. Writte
 colleague scanning the board later, not for the visitor. Name the outcome plainly, including
 when the outcome was that nothing is needed.`;
 
-export const PAUSE_FACT = `active
-
-Flip the first word to "paused" to stop the chat replying on your site. Anything other than
-"paused" means running. The service caches this for 60 seconds, so a change takes effect
-within a minute.
-
-An unreadable pause fact does NOT stop the chat — a transient NOAN error would otherwise
-take the public marketing surface offline. SITE_CHAT_PAUSED=1 in the service environment is
-the hard stop that depends on nothing.`;
 
 /* ---- seeding (generated by the export) ----
  * Find or create this service's own stack (SEED_STACK_TITLE overrides the name), create
@@ -178,20 +171,17 @@ const SEED_BLOCKS = [
   {
     "title": "Site Chat Agent Config",
     "description": "What the site chat does: audiences, grounding, support cases, guardrails. Edit here.",
-    "envVar": "SITE_CHAT_CONFIG_BLOCK_SLUG"
+    "envVar": "SITE_CHAT_CONFIG_BLOCK_SLUG",
+    "idEnvVar": "SITE_CHAT_CONFIG_BLOCK_ID"
   },
   {
     "title": "Site Chat Playbook",
     "description": "How the site chat sounds: tone, format, length. Edit here.",
-    "envVar": "SITE_CHAT_PLAYBOOK_BLOCK_SLUG"
-  },
-  {
-    "title": "Site Chat Pause Switch",
-    "description": "First word \"paused\" takes the site chat offline. Edit here.",
-    "envVar": "SITE_CHAT_PAUSE_BLOCK_SLUG"
+    "envVar": "SITE_CHAT_PLAYBOOK_BLOCK_SLUG",
+    "idEnvVar": "SITE_CHAT_PLAYBOOK_BLOCK_ID"
   }
 ];
-const SEED_FACTS = { "Site Chat Agent Config": CONFIG_FACT, "Site Chat Playbook": PLAYBOOK_FACT, "Site Chat Pause Switch": PAUSE_FACT };
+const SEED_FACTS = { "Site Chat Agent Config": CONFIG_FACT, "Site Chat Playbook": PLAYBOOK_FACT };
 const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 
 async function findBlock(title) {
@@ -223,6 +213,7 @@ async function main() {
     if (existing) {
       console.log(`"${b.title}" exists → ${existing.slug} (fact untouched)`);
       env[b.envVar] = existing.slug;
+      if (b.idEnvVar) env[b.idEnvVar] = existing.id;
       continue;
     }
     stack = stack || await ensureStack(b);
@@ -230,11 +221,13 @@ async function main() {
       const res = await noanPost(`/stacks/${stack.id}/blocks`, { title: b.title, description: b.description });
       if (!(res?.block?.slug || res?.slug)) throw new Error(`could not create "${b.title}" (no slug in the create response)`);
     }
-    const slug = (await findBlock(b.title))?.slug;
+    const found = await findBlock(b.title);
+    const slug = found?.slug;
     if (!slug) throw new Error(`created "${b.title}" but cannot find its slug`);
     await noanPost("/facts", { blockSlug: slug, content: SEED_FACTS[b.title] });
     console.log(`created "${b.title}" → ${slug}`);
     env[b.envVar] = slug;
+    if (b.idEnvVar) env[b.idEnvVar] = found.id;
   }
   console.log("\nAdd to your deploy env:");
   for (const [k, v] of Object.entries(env)) console.log(`${k}=${v}`);

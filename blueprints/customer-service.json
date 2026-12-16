@@ -1,0 +1,67 @@
+{
+  "key": "customer-service",
+  "version": 1,
+  "name": "Customer service agent",
+  "summary": "Answers customers who write in by email or on the website, from the business's facts, and hands the rest to the right person.",
+  "spec": {
+    "purpose": "Answer customers who write in, from the business's facts, and hand the rest to the right person.",
+    "profile": {
+      "triggers": [{ "kind": "task" }, { "kind": "event" }],
+      "audience": "external",
+      "runtime": ["worker"]
+    },
+    "adapters": [
+      {
+        "id": "noan",
+        "service": "noan",
+        "kind": "api",
+        "operations": [
+          { "op": "read facts", "class": "read" },
+          { "op": "create task", "class": "record" },
+          { "op": "write note", "class": "record" },
+          { "op": "write memo", "class": "record" }
+        ]
+      },
+      { "id": "mail-in", "kind": "email-in", "operations": [{ "op": "read new mail", "class": "read" }] },
+      { "id": "mail-out", "kind": "email-out", "operations": [{ "op": "reply", "class": "message" }] }
+    ],
+    "needs": [
+      { "subtype": "Product/offerings", "level": "required" },
+      { "subtype": "Product/faqs", "level": "required", "focus": "after sign-up: setup, billing, canceling, getting help" },
+      { "subtype": "Commercial/pricing", "level": "required" },
+      { "subtype": "Policy/refunds-and-cancellations", "level": "required" },
+      { "subtype": "Policy/privacy", "level": "required" },
+      { "subtype": "Organization/contact-and-hours", "level": "required" },
+      { "subtype": "Policy/tone", "level": "required" },
+      { "subtype": "Product/known-issues", "level": "recommended" },
+      { "subtype": "Product/manual", "level": "recommended", "focus": "setup and the tasks customers ask how to do" },
+      { "subtype": "Product/integrations", "level": "recommended" },
+      { "subtype": "Product/limitations", "level": "recommended" },
+      { "subtype": "Policy/shipping", "level": "recommended" },
+      { "subtype": "Policy/customer-rules", "level": "recommended" },
+      { "subtype": "Process/booking", "level": "recommended" },
+      { "subtype": "Customer/objections", "level": "recommended", "focus": "only when the assistant also talks to prospects" },
+      { "subtype": "Policy/language", "level": "recommended" }
+    ],
+    "network": {
+      "reads": { "fields": ["email"], "memos": ["Customer/support-cases"] },
+      "writes": { "memos": ["Customer/support-cases"], "contacts": "on-verified-email" }
+    },
+    "limits": { "budget_per_day_usd": 10, "tasks_per_cycle": 5, "exchanges_per_case": 10, "turns_per_sender_per_day": 10 },
+    "host": { "name": "github-actions", "kind": "cron" }
+  },
+  "templates": {
+    "config": "customer-service.config.md",
+    "playbook": "customer-service.playbook.md",
+    "fills": {
+      "agent_name": "The name the person gives the agent, such as Kettlewell Help",
+      "company": "The company's name, as customers know it",
+      "surfaces": "Where customers write in, such as email to support@ or the website's chat",
+      "spec": "The confirmed agent spec, as JSON",
+      "exchanges_per_case": "spec.limits.exchanges_per_case",
+      "routing_rows": "One table row per name in the hand-off rules fact: the name, then a member's email, an agent tag or a Slack channel",
+      "fallback": "spec.handoff.fallback, the owner by default",
+      "sign_off": "How replies are signed, such as the agent's name or the team's"
+    }
+  }
+}

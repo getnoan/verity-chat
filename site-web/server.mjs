@@ -4,7 +4,8 @@
  *
  * The website keeps only the embed (this service serves it at /widget.js); everything
  * touching NOAN or Anthropic lives here. Its brain is facts, and it has a pause switch, a
- * daily budget, and a state ledger.
+ * daily budget, a state ledger, and the service kit (service.mjs): the On switch, the spec
+ * and the self-check every minute, and the disclosure line on the first turn.
  *
  * ROUTES
  *   POST /contact     resolve the visitor's contact, return a signed session token
@@ -20,9 +21,6 @@
  *
  * COLD START. A long-lived process holds the grounding cache, so only a cold process pays
  * the grounding fetch before its first token.
- *
- * NOT HERE. The demo-request and site-preview captures run on Netlify, independent of the
- * chat.
  */
 
 import { createServer } from "node:http";
@@ -30,6 +28,7 @@ import { readFileSync } from "node:fs";
 import {
   assertNoanKey, findOrCreateContactByEmail, noanPost, noanPut, findTagId,
 } from "../agents/noan.mjs";
+import { recordFormArrival } from "../agents/contact-facts.mjs";
 import { callClaudeStream } from "../agents/anthropic.mjs";
 import { readUsage, setUsageContext } from "../agents/usage-log.mjs";
 import { sendEmail } from "../agents/resend.mjs";
@@ -40,7 +39,12 @@ import {
   expireFactCaches, factsChangedAuthorized,
 } from "./site-chat.mjs";
 import { issueChatToken, verifyChatToken } from "./site-token.mjs";
+import { createChatKit } from "./service.mjs";
 import { agentName, agentIdentityId } from "../agents/required-env.mjs";
+import { loadLane } from "../agents/optional-lane.mjs";
+
+const forms = await loadLane("site-forms", { routeFor: () => null }, import.meta.url);
+
 /* The site this chat fronts, for copy only (e.g. "example.com"). */
 const SITE_NAME = (process.env.SITE_NAME || "").trim() || "the site";
 
@@ -64,6 +68,8 @@ const ALLOWED_ORIGINS = (process.env.SITE_ALLOWED_ORIGINS || "")
   .split(",").map(s => s.trim()).filter(Boolean);
 
 const log = (...a) => console.log(...a);
+
+const kit = createChatKit({ log });
 
 /* ---------------- budget ----------------
  * budget.mjs: the cap on an unauthenticated endpoint, failing CLOSED. */
@@ -130,7 +136,7 @@ async function handleContact(req, res) {
   const email = clean(body.email, 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: "Invalid email" });
 
-  // allowIncompleteSweep, deliberately, and the only place in the fleet that sets it.
+  // allowIncompleteSweep, deliberately, as the other website forms do.
   // findOrCreateContactByEmail otherwise REFUSES to create when the contact sweep came up short,
   // because "not found" may mean "not read" and a wrong create is permanent (no DELETE
   // /contacts). That is right for the unattended agent paths, where a refusal parks the work for
@@ -156,6 +162,9 @@ async function handleContact(req, res) {
     created,
     token: issueChatToken({ contactId: contact.id, email, isSubscriber }),
   });
+  if (created) {
+    recordFormArrival(contact.id, { name: contact.name, form: `the chat sign-in on ${SITE_NAME}`, by: agentName(), log });
+  }
 }
 
 async function handleChat(req, res) {
@@ -173,9 +182,16 @@ async function handleChat(req, res) {
     log(`  chat refused: ${pauseReason}`);
     return json(res, 503, { error: `${agentName()} is offline for a moment. Please try again shortly.` });
   }
+  const gate = kit.gate();
+  if (gate.closed) {
+    log(`  chat refused: ${gate.closed}`);
+    return json(res, 503, { error: `${agentName()} is offline for now. Please reach out through the site, and someone will get back to you.` });
+  }
   if (await overBudget()) {
     return json(res, 429, { error: "I'm at my usage limit for today. Please come back tomorrow, or reach out through the site." });
   }
+  // Said first, by code, on the conversation's first turn.
+  const disclosure = userTurns === 1 && gate.disclosure ? `${gate.disclosure}\n\n` : "";
 
   // Identity from the signed token only, never the body: isSubscriber gates the
   // support-task path, so a caller-supplied flag would be a caller-selectable privilege.
@@ -209,6 +225,7 @@ async function handleChat(req, res) {
   const labels = await groundingLabels(audience);
   send({ trace: { glyph: "\u2192", label: "facts", detail: `${labels.length} blocks \u00b7 ${labels.join(" \u00b7 ")}`, tone: "read" } });
 
+  if (disclosure) send({ delta: disclosure });
   const filter = createMarkerFilter();
   let raw = "";
   try {
@@ -250,7 +267,7 @@ async function handleChat(req, res) {
     }, t => send({ trace: t }));
     send({
       done: true,
-      reply: program.reply || "Sorry, I didn't catch that.",
+      reply: disclosure + (program.reply || "Sorry, I didn't catch that."),
       supportTaskCreated: support.supportTaskCreated,
       ...program.filed,
     });
@@ -389,6 +406,8 @@ async function route(req, res) {
   }
   const programRoute = programs.routeFor(req.method, url.pathname);
   if (programRoute) return await programRoute(req, res, url);
+  const formRoute = forms.routeFor(req.method, url.pathname);
+  if (formRoute) return await formRoute(req, res);
   /* Service-to-service, not a browser route: no CORS, a shared secret, and nothing but
    * cache expiry behind it, so a leaked secret costs refetches, never data. */
   if (req.method === "POST" && url.pathname === "/internal/facts-changed") {
@@ -426,6 +445,12 @@ if (process.env.NODE_ENV !== "test") {
     log(`verity-site listening on :${PORT}`);
     log(`  origins: ${ALLOWED_ORIGINS.join(", ")}`);
     log(`  model: ${MODEL} - ${describeBudget({ budget: DAILY_BUDGET_USD })}`);
+    log(`  ${kit.describe()}`);
+    if (kit.on) {
+      const s = await kit.start();
+      log(s.open ? "  service kit: open" : `  service kit: closed (${s.reason})`);
+    }
+    if (forms.present) log(`  forms: ${process.env.NOAN_FORMS_API_KEY && process.env.SITE_FORMS_SECRET ? "on" : "off (NOAN_FORMS_API_KEY or SITE_FORMS_SECRET unset)"}`);
     // Probe the meter once so a missing api_usage table is a boot line, not a silent refusal.
     if (DAILY_BUDGET_USD && process.env.SUPABASE_URL) {
       try { await readUsage({ since: new Date(Date.now() - 60_000).toISOString() }); }
@@ -437,4 +462,4 @@ if (process.env.NODE_ENV !== "test") {
   });
 }
 
-export { server, route, createRoutedTask };
+export { server, route, createRoutedTask, kit };

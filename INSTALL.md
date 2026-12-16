@@ -36,14 +36,19 @@ email; replies need the keys below.
 NOAN_AGENT_API_KEY=... node agents/seed-site-chat.mjs
 ```
 
-It creates three blocks in a "Site Chat Config" stack of their own (kept apart from any other
+It creates two blocks in a "Site Chat Config" stack of their own (kept apart from any other
 agent's instructions: anyone on the internet can type into this chat) and prints their slugs:
 
 - **Site Chat Agent Config** → `SITE_CHAT_CONFIG_BLOCK_SLUG`: audiences, grounding, support
   cases, guardrails. This fact IS the assistant's procedure; edit it any time, no deploy.
 - **Site Chat Playbook** → `SITE_CHAT_PLAYBOOK_BLOCK_SLUG`: tone, format, length.
-- **Site Chat Pause Switch** → `SITE_CHAT_PAUSE_BLOCK_SLUG`: first word "paused" takes the
-  chat offline without a deploy.
+
+It prints each block's id too (`SITE_CHAT_CONFIG_BLOCK_ID`, `SITE_CHAT_PLAYBOOK_BLOCK_ID`).
+With those set, the service kit re-reads the agent's On switch, its Config and Playbook,
+the spec at the top of the Config and the self-check every minute, refuses new turns when
+any of them fails, and says the spec's disclosure line first in every conversation. Set the
+spec's `owner`, `handoff.fallback` and `allowed_origins` to yours before you deploy.
+Try one turn from the terminal with `node site-web/try.mjs "How much is it?"`.
 
 Re-running the seed never overwrites a fact that exists. The text is a STARTER: read it in
 the NOAN app and make it yours (it mentions a booking link and support by email — say what
@@ -114,4 +119,4 @@ shows its grounding to the visitor, files real support cases into your workspace
 leaves a memo on the contact after every conversation — with the spend capped by a number
 you chose.
 
-Exported from getnoan/agents @ e8d5b6c1.
+Exported from getnoan/agents @ 1f3b85a9.
