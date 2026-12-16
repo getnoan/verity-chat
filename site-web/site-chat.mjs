@@ -12,6 +12,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { noanGet } from "../agents/noan.mjs";
+import { switchedOffNow } from "../agents/agent-switch.mjs";
 import { loadLane } from "../agents/optional-lane.mjs";
 import { cleanPage } from "./site-page.mjs";
 
@@ -34,7 +35,6 @@ export const CONTROL_MARKERS = [SUPPORT_TASK_MARKER, ...programs.PROGRAM_MARKERS
 
 const CONFIG_SLUG = process.env.SITE_CHAT_CONFIG_BLOCK_SLUG;
 const PLAYBOOK_SLUG = process.env.SITE_CHAT_PLAYBOOK_BLOCK_SLUG;
-const PAUSE_SLUG = process.env.SITE_CHAT_PAUSE_BLOCK_SLUG;
 
 /* Grounding. Curated by hand IN ENV (SITE_CHAT_GROUNDING_SLUGS, comma-separated) — our
  * production pins its own list on Render; a downstream install names its own blocks, and
@@ -80,7 +80,6 @@ function log(...a) { console.log(...a); }
  * server.mjs; FACTS_CHANGED_SECRET turns it on. */
 export function expireFactCaches() {
   brainCache = { ...brainCache, at: 0 };
-  pauseCache = { ...pauseCache, at: 0 };
   for (const [audience, hit] of factsCache) factsCache.set(audience, { ...hit, at: 0 });
 }
 
@@ -157,28 +156,12 @@ export async function brain() {
 }
 
 /* ---------------- pause ----------------
- * Two switches, deliberately. SITE_CHAT_PAUSED is a hard stop that depends on nothing;
- * the pause fact is the soft one anyone can flip without a deploy.
- *
- * The fact fails OPEN when unreadable. Fail-closed was considered, but that reasoning
- * belongs to a page-publishing agent, where the risk is publishing something
- * wrong. Here the risk is the opposite: a transient NOAN error would take the public
- * marketing chat offline. The env var is the switch that always works, so there is never a
- * moment with no kill switch — which is the property fail-closed was reaching for. */
-let pauseCache = { at: 0, reason: null };
-
+ * Two switches. SITE_CHAT_PAUSED is a hard stop that depends on nothing; the
+ * Site Chat agent's on/off switch on the NOAN Agents page is the one anyone can
+ * flip without a deploy. */
 export async function paused() {
   if (process.env.SITE_CHAT_PAUSED === "1") return "env SITE_CHAT_PAUSED=1";
-  if (Date.now() - pauseCache.at < 60_000) return pauseCache.reason;
-  let reason = null;
-  try {
-    const first = (await factText(PAUSE_SLUG)).split("\n").map(s => s.trim()).find(Boolean) || "";
-    if (/^paused\b/i.test(first)) reason = "pause fact says paused";
-  } catch (e) {
-    log(`  warn: pause fact unreadable (${e.message}) — continuing; SITE_CHAT_PAUSED=1 is the hard stop`);
-  }
-  pauseCache = { at: Date.now(), reason };
-  return reason;
+  return switchedOffNow();
 }
 
 /* ---------------- grounding ---------------- */

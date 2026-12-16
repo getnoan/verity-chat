@@ -24,8 +24,12 @@ services:
         sync: false
       - key: SITE_CHAT_PLAYBOOK_BLOCK_SLUG
         sync: false
-      - key: SITE_CHAT_PAUSE_BLOCK_SLUG
+      - key: SITE_CHAT_CONFIG_BLOCK_ID
         sync: false
+      - key: SITE_CHAT_PLAYBOOK_BLOCK_ID
+        sync: false
+      - key: SITE_CHAT_KIT_ENFORCE
+        value: "1"
       - key: SITE_CHAT_GROUNDING_SLUGS
         sync: false
       - key: SITE_CHAT_GROUNDING_STACKS
