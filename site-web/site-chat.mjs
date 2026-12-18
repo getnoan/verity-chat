@@ -31,7 +31,10 @@ export const programs = await loadLane("site-programs", {
 
 export const SUPPORT_TASK_MARKER = "SUPPORT_TASK:";
 export const SUPPORT_TASK_RX = /\s*SUPPORT_TASK:\s*(\{[\s\S]*?\})\s*$/;
-export const CONTROL_MARKERS = [SUPPORT_TASK_MARKER, ...programs.PROGRAM_MARKERS];
+export const SOURCES_MARKER = "SOURCES:";
+const SOURCES_RX = /[ \t]*\n?[ \t]*SOURCES:[ \t]*(\[[^\]\n]*\])[ \t]*/;
+export const CONTROL_MARKERS = [SOURCES_MARKER, SUPPORT_TASK_MARKER, ...programs.PROGRAM_MARKERS];
+const MAX_SOURCES = 4;
 
 const CONFIG_SLUG = process.env.SITE_CHAT_CONFIG_BLOCK_SLUG;
 const PLAYBOOK_SLUG = process.env.SITE_CHAT_PLAYBOOK_BLOCK_SLUG;
@@ -52,6 +55,12 @@ const EXTERNAL_BLOCKS = (process.env.SITE_CHAT_GROUNDING_SLUGS || "")
  * mixes the two stays in SITE_CHAT_GROUNDING_SLUGS, block by block. */
 const EXTERNAL_STACKS = (process.env.SITE_CHAT_GROUNDING_STACKS || "")
   .split(",").map(s => s.trim()).filter(Boolean);
+
+/* Blocks never loaded, even inside a stack listed above (SITE_CHAT_GROUNDING_EXCLUDE,
+ * comma-separated slugs): staff contact details, demo content, notes written for agents.
+ * A visitor can be quoted anything the chat reads. */
+const EXCLUDED_BLOCKS = new Set((process.env.SITE_CHAT_GROUNDING_EXCLUDE || "")
+  .split(",").map(s => s.trim()).filter(Boolean));
 
 /* Optional: a stack whose every block grounds the chat (our Product Manual). Unset = no
  * manual section, and the audience gating below simply has nothing to gate. */
@@ -240,6 +249,14 @@ export async function groundingLabels(audience = "prospect") {
   return factsCache.get(audience)?.labels ?? [];
 }
 
+/** The blocks one audience is grounded on: each once, and never an excluded one. */
+export function groundingBlocks(curated, manual, audience = "prospect", excluded = EXCLUDED_BLOCKS) {
+  return [
+    ...curated.map(slug => ({ slug, label: slug })),
+    ...manual.filter(b => audience === "subscriber" || !SUPPORT_ONLY_MANUAL.has(b.label)),
+  ].filter((b, i, all) => !excluded.has(b.slug) && all.findIndex(c => c.slug === b.slug) === i);
+}
+
 export async function groundingText(audience = "prospect") {
   const hit = factsCache.get(audience);
   if (hit && Date.now() - hit.at < FACTS_TTL_MS) return hit.text;
@@ -248,10 +265,7 @@ export async function groundingText(audience = "prospect") {
   // Every block here was chosen as customer-facing, so an empty one is never routine. Stack
   // order is kept, so the cached prefix stays byte-stable between turns.
   const curated = [...stacks.flat(), ...EXTERNAL_BLOCKS];
-  const blocks = [
-    ...curated.map(slug => ({ slug, label: slug })),
-    ...manual.filter(b => audience === "subscriber" || !SUPPORT_ONLY_MANUAL.has(b.label)),
-  ].filter((b, i, all) => all.findIndex(c => c.slug === b.slug) === i);
+  const blocks = groundingBlocks(curated, manual, audience);
 
   // Concurrent: sequentially this was ~21 round trips before the first token, which on a
   // cold isolate measured 17.6s to first token against ~1.1s warm.
@@ -268,6 +282,7 @@ export async function groundingText(audience = "prospect") {
     ? `${f.content.slice(0, FACT_CHAR_CAP)}\n[...fact truncated]` : f.content);
   const sections = [];
   const labels = [];
+  const headings = {};
   const missing = [];
   for (const { block, items } of fetched) {
     if (!items.length) {
@@ -276,13 +291,37 @@ export async function groundingText(audience = "prospect") {
     }
     sections.push(`### ${block.label}\n${items.map(f => `- ${cap(f)}`).join("\n")}`);
     labels.push(readerName(block.slug));
+    headings[block.label] = readerName(block.slug);
   }
   if (missing.length) await reportMissingGrounding(missing);
 
   const text = sections.join("\n\n");
-  factsCache.set(audience, { at: Date.now(), text, labels });
+  factsCache.set(audience, { at: Date.now(), text, labels, headings });
   return text;
 }
+
+/** The fact headings the last grounding loaded, each to the name the visitor sees. */
+export async function groundingHeadings(audience = "prospect") {
+  await groundingText(audience);
+  return factsCache.get(audience)?.headings ?? {};
+}
+
+/** Take the SOURCES line out of a reply. `names` holds the visitor-facing name of each
+ *  heading it cites that was loaded this turn, so a heading the model made up names nothing. */
+export function takeSources(raw, headings = {}) {
+  const text = String(raw ?? "");
+  const m = text.match(SOURCES_RX);
+  if (!m) return { text, names: [] };
+  let cited = [];
+  try { cited = JSON.parse(m[1]); } catch { cited = []; }
+  const names = [...new Set((Array.isArray(cited) ? cited : [])
+    .filter(h => typeof h === "string" && Object.hasOwn(headings, h))
+    .map(h => headings[h]))].slice(0, MAX_SOURCES);
+  return { text: (text.slice(0, m.index) + "\n" + text.slice(m.index + m[0].length)).trim(), names };
+}
+
+const SOURCES_RULE = `\n## Sources line
+After a reply that answers from the knowledge above, end with one line: ${SOURCES_MARKER} and a JSON array of the ### headings you used, such as ${SOURCES_MARKER} ["pricing"]. Code removes the line and shows the visitor the names of those facts. Leave it out when no fact answered. It comes before any other control line.`;
 
 /* ---------------- where the visitor is ----------------
  * The site sends the path the widget is open on, so the agent can open on the page's
@@ -322,6 +361,7 @@ export async function systemBlocks({ audience, email, name, supportTaskCreated, 
     config,
     playbook ? `\n## Playbook — how you sound\n${playbook}` : "",
     `\n## KNOWLEDGE (internal reference — do not quote verbatim)\n${facts}`,
+    SOURCES_RULE,
   ].filter(Boolean).join("\n");
 
   const isSub = audience === "subscriber";
