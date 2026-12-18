@@ -3,6 +3,7 @@
 // a budget lock that refuses when spend can't be read.
 
 import { readFileSync } from "node:fs";
+import { AUDIENCE_NEEDS } from "../../blueprints/readiness.mjs";
 import { validate } from "../../blueprints/validate.mjs";
 import { blockFact, createTask, memberId, noan, tagId } from "../noan.mjs";
 import { selfCheck } from "../selfcheck.mjs";
@@ -15,7 +16,9 @@ export const REFRESH_MS = 60_000;
 // The state a service checks before each session. `open` is false until the first reading,
 // and whenever the agent is switched off, can't read its switch or Config, or isn't ready.
 // graceMs keeps the last good reading through a NOAN outage that short; 0 for a customer's copy.
-export function createService({ env = process.env, surface, graceMs = 0, everyMs = REFRESH_MS, now = Date.now, today = () => new Date(now()).toISOString().slice(0, 10), log = console.log } = {}) {
+// speaks: false is for a service that writes no words of its own and holds no conversation,
+// such as booking pages: it has no Playbook and no disclosure line.
+export function createService({ env = process.env, surface, speaks = true, graceMs = 0, everyMs = REFRESH_MS, now = Date.now, today = () => new Date(now()).toISOString().slice(0, 10), log = console.log } = {}) {
   let state = { open: false, reason: "not read yet" };
   let lastGood = null;
   let timer = null;
@@ -30,16 +33,17 @@ export function createService({ env = process.env, surface, graceMs = 0, everyMs
     try { spec = parseSpec(configFact.content); } catch (err) { return { open: false, reason: `the Config's spec can't be read: ${err.message}` }; }
     const verdict = validate(spec, { vocabulary: VOCABULARY });
     if (!verdict.ok) return { open: false, reason: `the spec is refused: ${verdict.refuse.map((r) => r.id).join(", ")}` };
-    const playbook = await blockFact(env.PLAYBOOK_BLOCK_ID);
-    if (!playbook) return { open: false, reason: "the Playbook block has no fact" };
+    const playbook = speaks ? await blockFact(env.PLAYBOOK_BLOCK_ID) : null;
+    if (speaks && !playbook) return { open: false, reason: "the Playbook block has no fact" };
     const tag = env.AGENT_TAG || kebab(spec.name);
-    const { blocking } = await selfCheck({ spec, tag, today: today() });
+    const { blocking, allFacts } = await selfCheck({ spec, tag, today: today() });
     if (blocking.length) return { open: false, reason: `not ready: ${blocking.map((n) => `${n.subtype} is ${n.state}`).join(", ")}` };
-    const line = disclosure(spec, surface);
-    if (spec.profile?.audience !== "internal" && !line) return { open: false, reason: `no disclosure line for ${surface} in the spec` };
+    const line = speaks ? disclosure(spec, surface) : null;
+    if (speaks && spec.profile?.audience !== "internal" && !line) return { open: false, reason: `no disclosure line for ${surface} in the spec` };
     return {
       open: true, reason: null, identity: me.identity, spec, tag, disclosure: line,
-      config: configFact.content, playbook: playbook.content, fallbackEmail: spec.handoff?.fallback || spec.owner,
+      config: configFact.content, playbook: playbook?.content ?? null, fallbackEmail: spec.handoff?.fallback || spec.owner,
+      grounding: grounding(spec, allFacts),
     };
   }
 
@@ -65,6 +69,17 @@ export function createService({ env = process.env, surface, graceMs = 0, everyMs
     },
     stop() { clearInterval(timer); timer = null; },
   };
+}
+
+// The text of each fact the spec needs, its audience's included, by subtype, newest first when there are several. What
+// a service shows from its facts, such as a contact line, comes from here.
+export function grounding(spec, facts) {
+  const wanted = new Set([...(spec.needs || []).map((n) => n.subtype), ...(AUDIENCE_NEEDS[spec.profile?.audience] || [])]);
+  const out = {};
+  for (const f of [...facts].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))) {
+    if (wanted.has(f.subtype) && f.content) (out[f.subtype] ||= []).push(f.content);
+  }
+  return out;
 }
 
 // The line that says this is an AI, as the business wrote it for this surface. Code delivers it.

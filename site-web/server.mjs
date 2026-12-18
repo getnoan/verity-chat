@@ -35,7 +35,7 @@ import { sendEmail } from "../agents/resend.mjs";
 import { createBudgetGate, describeBudget } from "./budget.mjs";
 import {
   brain, paused, systemBlocks, createMarkerFilter, prepareTurns, SUPPORT_TASK_RX,
-  cleanPage, groundingLabels, programs,
+  cleanPage, groundingLabels, groundingHeadings, takeSources, programs,
   expireFactCaches, factsChangedAuthorized,
 } from "./site-chat.mjs";
 import { issueChatToken, verifyChatToken } from "./site-token.mjs";
@@ -250,7 +250,12 @@ async function handleChat(req, res) {
     // double-counts the spend, which would trip the daily budget at half its value.
     void out;
 
-    const support = await applySupportLine(raw, {
+    const sources = takeSources(raw, await groundingHeadings(audience));
+    if (sources.names.length) {
+      send({ trace: { glyph: "\u2713", label: "answered from", detail: sources.names.join(" \u00b7 "), tone: "read" } });
+    }
+
+    const support = await applySupportLine(sources.text, {
       isSubscriber: audience === "subscriber",
       contactId: id?.contactId,
       email: id?.email,
