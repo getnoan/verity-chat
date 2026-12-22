@@ -136,7 +136,7 @@ async function handleContact(req, res) {
   const email = clean(body.email, 254).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: "Invalid email" });
 
-  // allowIncompleteSweep, deliberately, as the other website forms do.
+  // allowIncompleteSweep, deliberately.
   // findOrCreateContactByEmail otherwise REFUSES to create when the contact sweep came up short,
   // because "not found" may mean "not read" and a wrong create is permanent (no DELETE
   // /contacts). That is right for the unattended agent paths, where a refusal parks the work for
