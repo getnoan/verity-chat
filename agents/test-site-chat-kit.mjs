@@ -39,6 +39,10 @@ const noan = createServer((req, res) => {
   const reply = (code, out) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(out ?? {})); };
   const p = url.pathname.replace(/^\/v1/, "");
   if (p === "/me") return reply(200, { identity: { id: "id-chat", role: "bot", name: "Kettlewell Chat", isEnabled: enabled } });
+  if (p === "/agents/id-chat/needs") {
+    const unmet = required.filter((s) => !facts.some((f) => f.subtype === s)).map((subtype) => ({ subtype, level: "required", state: "missing", gate: "block", blocks: [] }));
+    return reply(200, { needs: { blocked: unmet.length > 0, unmet } });
+  }
   if (p === "/facts") {
     const block = url.searchParams.get("block_id");
     const slug = url.searchParams.get("block_slug");
