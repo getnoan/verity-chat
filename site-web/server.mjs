@@ -26,9 +26,10 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import {
-  assertNoanKey, findOrCreateContactByEmail, noanPost, noanPut, findTagId,
+  assertNoanKey, findOrCreateContactByEmail, noanPost, noanPut, findTagId, handToHuman,
 } from "../agents/noan.mjs";
 import { recordFormArrival } from "../agents/contact-facts.mjs";
+import { respondLine } from "../agents/respond-by.mjs";
 import { callClaudeStream } from "../agents/anthropic.mjs";
 import { readUsage, setUsageContext } from "../agents/usage-log.mjs";
 import { sendEmail } from "../agents/resend.mjs";
@@ -227,6 +228,11 @@ async function handleChat(req, res) {
 
   if (disclosure) send({ delta: disclosure });
   const filter = createMarkerFilter();
+  const systemParam = system.map(b => ({
+    type: "text",
+    text: b.text,
+    ...(b.cache ? { cache_control: { type: "ephemeral" } } : {}),
+  }));
   let raw = "";
   try {
     setUsageContext({ agent: "site-chat", action: audience });
@@ -234,11 +240,7 @@ async function handleChat(req, res) {
       model: MODEL,
       // Thinking counts against this limit.
       max_tokens: 4096,
-      system: system.map(b => ({
-        type: "text",
-        text: b.text,
-        ...(b.cache ? { cache_control: { type: "ephemeral" } } : {}),
-      })),
+      system: systemParam,
       messages: turns,
     }, {
       onText: t => { raw += t; const safe = filter.push(t); if (safe) send({ delta: safe }); },
@@ -269,7 +271,16 @@ async function handleChat(req, res) {
       email: id?.email,
       page,
       already: filed,
-    }, t => send({ trace: t }));
+    }, t => send({ trace: t }), async (instruction) => {
+      let text = "";
+      await callClaudeStream({
+        model: MODEL,
+        max_tokens: 4096,
+        system: systemParam,
+        messages: [...turns, { role: "assistant", content: support.reply }, { role: "user", content: instruction }],
+      }, { onText: t => { text += t; } });
+      return text;
+    });
     send({
       done: true,
       reply: disclosure + (program.reply || "Sorry, I didn't catch that."),
@@ -314,7 +325,10 @@ async function applySupportLine(rawText, ctx) {
  *  assignee IS the fleet's trigger, so a failed tag strands the task invisibly. */
 async function createRoutedTask({ title, details, contactId, source, tags, assignVerity, assignees = [], externalId }) {
   // NOAN rejects `details` over 2048 chars outright rather than truncating.
-  const full = `${details}\n\nContact ID: ${contactId}\nSource: ${source}`.slice(0, 2048);
+  const people = assignees.filter(Boolean);
+  const forPerson = people.length > 0 && !(assignVerity && VERITY_ID);
+  const tail = `\n\nContact ID: ${contactId}\nSource: ${source}${forPerson ? `\n\n${respondLine("human")}` : ""}`;
+  const full = `${String(details).slice(0, 2048 - tail.length)}${tail}`;
   // externalId makes a duplicate identifiable after the fact. It is NOT a pre-check. The
   // in-process guard above stops duplicates; this makes any that slip through findable.
   const created = await noanPost("/tasks", {
@@ -331,9 +345,14 @@ async function createRoutedTask({ title, details, contactId, source, tags, assig
   }
   if (tagIds.length) await noanPut(`/tasks/${taskId}/tags`, { tagIds }).catch(e => console.error("  tag link failed:", e.message));
 
-  const ids = [...assignees, ...(assignVerity && VERITY_ID ? [VERITY_ID] : [])].filter(Boolean);
-  if (ids.length) await noanPut(`/tasks/${taskId}/assignees`, { assigneeIds: ids }).catch(e => console.error("  assignee link failed:", e.message));
   await noanPut(`/tasks/${taskId}/contacts`, { contactIds: [contactId] }).catch(e => console.error("  contact link failed:", e.message));
+
+  if (assignVerity && VERITY_ID) {
+    await noanPut(`/tasks/${taskId}/assignees`, { assigneeIds: [...people, VERITY_ID] }).catch(e => console.error("  assignee link failed:", e.message));
+  } else if (forPerson) {
+    // Only the agent's own tasks wait in backlog.
+    await handToHuman({ id: taskId, tags: tagIds.map(id => ({ id })) }, { agent: "site-chat", assignees: people });
+  }
   return true;
 }
 
